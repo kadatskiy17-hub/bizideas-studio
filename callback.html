@@ -1,0 +1,9 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorization</title><link rel="stylesheet" href="style.css"></head><body>
+<h1>Authorization</h1>
+<div class="box" id="box">Waiting for the authorization code…</div>
+<script>
+const p=new URLSearchParams(location.search),box=document.getElementById('box');
+if(p.get('error')){box.textContent='TikTok returned an error: '+p.get('error')+' '+(p.get('error_description')||'');}
+else if(p.get('code')){box.innerHTML='<p>Done. Copy the full address of this page and paste it into the terminal (setup_keys.py).</p><button id="c">Copy page address</button>';
+document.getElementById('c').onclick=()=>navigator.clipboard.writeText(location.href).then(()=>{document.getElementById('c').textContent='Copied ✓'});}
+</script></body></html>
