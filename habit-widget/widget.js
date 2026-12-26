@@ -33,18 +33,29 @@ const WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 const STEPS = [3, 7, 14, 21, 30, 45, 60, 75, 100, 125, 150, 200, 250, 300, 365, 500, 730, 1000, 1500, 2000, 3000, 4000, 5000];
 
 // Each habit has a log of its own, under its name.
+// "Спорт 3 раза в неделю" is the habit "Спорт" with 3 days a week. With no such words: each day.
+const NUMBERS = ["один", "два", "три", "четыре", "пять", "шесть"];
+const parse = text => {
+  const m = text.match(/^(.+?)[\s:–-]+(?:([1-6]|один|два|три|четыре|пять|шесть)\s+)?раза?\s+в\s+неделю$/i), word = m?.[2]?.toLowerCase();
+  return m ? { title: m[1], per: word ? +word || NUMBERS.indexOf(word) + 1 : 1 } : { title: text.replace(/[\s:–-]+(каждый день|ежедневно)$/i, ""), per: 7 };
+};
 const OLD = "Моя привычка", keyOf = name => name.trim().toLowerCase();
 const namesOf = ctx => {
-  const typed = settingsOf(ctx).habits, all = typed.split(/[,;\n]/).map(n => n.trim()).filter(Boolean);
-  if (typed === widget.settings.habits.default && ctx.state.logs[keyOf(OLD)]?.length) all.unshift(OLD);   // ticks from the version with 1 habit
-  const names = all.filter((n, i) => all.findIndex(m => keyOf(m) === keyOf(n)) === i).slice(0, 12);
-  return names.length ? names : [OLD];
+  const typed = settingsOf(ctx).habits, all = typed.split(/[,;\n]/).map(n => n.trim()).filter(Boolean).map(parse);
+  if (typed === widget.settings.habits.default && ctx.state.logs[keyOf(OLD)]?.length) all.unshift(parse(OLD));   // ticks from the version with 1 habit
+  const names = all.filter((n, i) => all.findIndex(m => keyOf(m.title) === keyOf(n.title)) === i).slice(0, 12);
+  return names.length ? names : [parse(OLD)];
 };
-const look = (ctx, title) => {
+const look = (ctx, { title, per }) => {
   const { goal } = settingsOf(ctx), log = new Set(ctx.state.logs[keyOf(title)] ?? []), markOf = day => (log.has(day) ? true : undefined);
   const today = dayOf(ctx.now, ctx.timeZone), run = streak(markOf, today);
-  return { title, key: keyOf(title), goal, log, today, run, done: log.has(today), best: log.size ? bestStreak(markOf, Math.min(...log), today) : 0 };
+  return { title, key: keyOf(title), goal, log, today, run, done: log.has(today), best: log.size ? bestStreak(markOf, Math.min(...log), today) : 0, per,
+    inWeek: day => weekOf(day, 1).filter(d => log.has(d)).length };
 };
+// A daily habit is due until its tick. A weekly one is due only when each day that is left of its week is needed.
+const due = (h, day) => !h.log.has(day) && (h.per === 7 || h.per - h.inWeek(day) === 7 - (partsOf(day).weekday + 6) % 7);
+// Weeks in a row with enough days. This week counts once it has them.
+const weeksInRow = h => { let n = 0, day = h.inWeek(h.today) >= h.per ? h.today : h.today - 7; while (h.inWeek(day) >= h.per && n < 520) { n++; day -= 7; } return n; };
 
 // The streak. Before the first day it is the way to the goal.
 const hero = (h, font, top = 0, size = font > 30 ? 15 : 13) => HStack({ spacing: 6, align: "center", padding: { top }, ...LEFT },
@@ -79,21 +90,25 @@ const calendar = (today, weeks, width, cell, tile) => {
 const tickTile = h => day => { const on = h.log.has(day), now = day === h.today; return { fill: on ? GREEN : WELL, color: on ? GROUND : INK, bold: on || now, ring: now && !on ? GREEN : null, says: on ? "сделано" : "не сделано", action: "tick", args: { habit: h.key, day } }; };
 // Several: a tile shows how much of the day is done, and a tap opens that day in the list.
 const dayTile = (all, shown) => day => {
-  const n = all.filter(h => h.log.has(day)).length, full = n === all.length;
-  return { fill: full ? GREEN : n ? { color: GREEN, opacity: 0.3 } : WELL, color: full ? GROUND : INK, bold: day === shown, ring: day === shown ? INK : n ? GREEN : null, says: "сделано " + n + " из " + all.length + (day === shown ? ", выбран" : ""), action: "pickDay", args: { day } };
+  const n = all.filter(h => h.log.has(day)).length, full = n > 0 && !all.some(h => due(h, day));
+  return { fill: full ? GREEN : n ? { color: GREEN, opacity: 0.3 } : WELL, color: full ? GROUND : INK, bold: day === shown, ring: day === shown ? INK : n && !full ? GREEN : null, says: "сделано " + n + " из " + all.length + (day === shown ? ", выбран" : ""), action: "pickDay", args: { day } };
 };
 
 // The habits of 1 day, each row a tick.
 const habitList = (all, day, height, small) => {
-  const today = all[0].today, left = all.filter(h => !h.log.has(day)).length, state = left ? "осталось " + left : "всё сделано";
-  const head = small ? (left ? "Сегодня" : "Готово") : day === today ? state[0].toUpperCase() + state.slice(1) : sayDay(day, "ru-RU", { day: "numeric", month: "short" }) + ": " + state;
+  const today = all[0].today, left = all.filter(h => due(h, day)).length, any = all.some(h => h.log.has(day)), state = left ? "осталось " + left : any ? "всё сделано" : "день отдыха";
+  const head = small ? (left ? "Сегодня" : any ? "Готово" : "Отдых") : day === today ? state[0].toUpperCase() + state.slice(1) : sayDay(day, "ru-RU", { day: "numeric", month: "short" }) + ": " + state;
   return List({ id: "habits", spacing: 0 }, Header({ height: small ? 32 : 38 }, t(head, small ? 15 : 17, "semibold", { color: left ? INK : GREEN, minScale: 0.8, ...LEFT })),
     all.map(h => {
-      const on = h.log.has(day), line = small ? days(h.run) : h.run >= h.goal ? days(h.run) + ", цель взята" : h.run ? days(h.run) + " из " + h.goal : "Цель " + days(h.goal);
-      return Button({ action: "tick", args: { habit: h.key, ...(day === today ? {} : { day }) }, maxWidth: "infinity" }, HStack({ height, spacing: 8, maxWidth: "infinity" },
-        VStack({ align: "leading", spacing: 4, ...LEFT }, t(h.title, 13, "semibold"), second(line, 13, { color: h.run ? GREEN : GRAY })),
-        small ? null : Dots({ data: daysFrom(today - 6, 7).map(d => (h.log.has(d) ? 1 : 0)), columns: 7, gap: 0.3, shape: "rounded", color: GREEN, today: day - today + 6, width: 98, height: 14, label: "Последние 7 дней" }),
-        Icon(on ? "check-circle" : "circle", { font: 20, style: on ? "fill" : "regular", color: on ? GREEN : GRAY, label: on ? "Сделано" : "Не сделано", effect: { value: on ? 1 : 0 } })));
+      const on = h.log.has(day), daily = h.per === 7, got = h.inWeek(day), weeks = daily ? 0 : weeksInRow(h);
+      const line = daily ? (small ? days(h.run) : h.run >= h.goal ? days(h.run) + ", цель взята" : h.run ? days(h.run) + " из " + h.goal : "Цель " + days(h.goal))
+        : got + " из " + h.per + (small ? " за нед." : weeks ? ", серия " + weeks + " нед." : " за неделю");
+      const name = t(h.title, 13, "semibold", LEFT), note = second(line, 13, { color: (daily ? h.run : got) ? GREEN : GRAY, ...LEFT });
+      const mark = Icon(on ? "check-circle" : "circle", { font: small ? 17 : 20, style: on ? "fill" : "regular", color: on ? GREEN : GRAY, label: on ? "Сделано" : "Не сделано", effect: { value: on ? 1 : 0 } });
+      return Button({ action: "tick", args: { habit: h.key, ...(day === today ? {} : { day }) }, maxWidth: "infinity" }, small
+        ? VStack({ align: "leading", spacing: 4, height, maxWidth: "infinity" }, name, HStack({ spacing: 4, height: 21, maxWidth: "infinity" }, note, mark))
+        : HStack({ height, spacing: 8, maxWidth: "infinity" }, VStack({ align: "leading", spacing: 4, ...LEFT }, name, note),
+          Dots({ data: daysFrom(today - 6, 7).map(d => (h.log.has(d) ? 1 : 0)), columns: 7, gap: 0.3, shape: "rounded", color: GREEN, today: day - today + 6, width: 98, height: 14, label: "Последние 7 дней" }), mark));
     }));
 };
 const several = (ctx, all, root) => {
@@ -117,12 +132,12 @@ const ahead = (h, n, height) => {
 };
 
 // For the Lock Screen: h only if there is 1 habit.
-const brief = ctx => { const all = namesOf(ctx).map(n => look(ctx, n)); return { all, n: all.filter(h => h.done).length, h: all.length === 1 ? all[0] : null }; };
+const brief = ctx => { const all = namesOf(ctx).map(n => look(ctx, n)); const n = all.filter(h => h.done).length; return { n, of: n + all.filter(h => due(h, h.today)).length, h: all.length === 1 && all[0].per === 7 ? all[0] : null }; };
 
 widget = {
   layout: 2,
   settings: {
-    habits: { title: "Привычки", type: "text", default: "Зарядка, Чтение, Вода, Прогулка" },
+    habits: { title: "Привычки", type: "text", default: "Спорт добавки, Спорт 3 раза в неделю, Медитация, Учёба" },
     goal: { title: "Цель", type: "number", min: 3, max: 365, step: 1, default: 30 },
   },
   initialState: { logs: {}, pick: null },
@@ -140,7 +155,7 @@ widget = {
   render(ctx) {
     const all = namesOf(ctx).map(n => look(ctx, n)), h = all[0], W = ctx.width - 40, H = ctx.height - 40, f = ctx.family;
     const root = { containerBackground: { linear: [GROUND, GROUND] }, tint: GREEN, color: INK, padding: 4, align: "leading", spacing: 0, ...FULL };
-    if (all.length > 1) return several(ctx, all, root);
+    if (all.length > 1 || h.per < 7) return several(ctx, all, root);
     const name = font => t(h.title, font, "semibold", { minScale: 13 / font, ...LEFT }), gap = Spacer({ minLength: 0 });
     if (f === "small") return VStack(root, name(15), hero(h, 28, 4), gap,
       Dots({ data: daysFrom(h.today - 6, 7).map(d => (h.log.has(d) ? 1 : 0)), columns: 7, gap: 0.3, shape: "rounded", color: GREEN, today: 6, width: W, height: 15, label: "Последние 7 дней" }), Spacer({ minLength: 8 }), control(h, 36, false));
@@ -161,11 +176,11 @@ widget = {
     return VStack({ ...root, spacing: 16 }, top, bar(h, W), calendar(h.today, 4, W, 32, tickTile(h)), ahead(h, 4, (H - 380) / 4));
   },
   lockScreen: {
-    circular: ctx => { const { all, n, h } = brief(ctx); return Gauge({ value: h ? Math.min(h.run, h.goal) : n, max: h ? h.goal : all.length, valueLabel: String(h ? h.run : n), label: h ? "Дней подряд" : "Сделано сегодня", style: "circularCapacity" }); },
-    rectangular: ctx => { const { all, n, h } = brief(ctx); return VStack({ align: "leading", spacing: h ? 0 : 3, ...LEFT }, Text(h ? h.title : "Привычки", { font: 15, weight: "semibold", lineLimit: 1 }),
-      Text(h ? (h.run ? days(h.run) + " подряд" : "Цель: " + days(h.goal)) : "Сделано " + n + " из " + all.length, { font: 15, lineLimit: 1 }),
-      h ? Text(h.done ? "Сегодня сделано" : "Сегодня ещё нет", { font: 15, lineLimit: 1, color: "secondary" }) : Progress({ value: n, total: all.length })); },
-    inline: ctx => { const { all, n, h } = brief(ctx); return Text(!h ? "Привычки: " + n + " из " + all.length : h.run ? "Привычка: " + days(h.run) : "Привычка: цель " + h.goal); },
+    circular: ctx => { const { of, n, h } = brief(ctx); return Gauge({ value: h ? Math.min(h.run, h.goal) : n, max: h ? h.goal : Math.max(1, of), valueLabel: String(h ? h.run : n), label: h ? "Дней подряд" : "Сделано сегодня", style: "circularCapacity" }); },
+    rectangular: ctx => { const { of, n, h } = brief(ctx); return VStack({ align: "leading", spacing: h ? 0 : 3, ...LEFT }, Text(h ? h.title : "Привычки", { font: 15, weight: "semibold", lineLimit: 1 }),
+      Text(h ? (h.run ? days(h.run) + " подряд" : "Цель: " + days(h.goal)) : (of ? "Сделано " + n + " из " + of : "День отдыха"), { font: 15, lineLimit: 1 }),
+      h ? Text(h.done ? "Сегодня сделано" : "Сегодня ещё нет", { font: 15, lineLimit: 1, color: "secondary" }) : Progress({ value: n, total: Math.max(1, of) })); },
+    inline: ctx => { const { of, n, h } = brief(ctx); return Text(!h ? (of ? "Привычки: " + n + " из " + of : "Привычки: отдых") : h.run ? "Привычка: " + days(h.run) : "Привычка: цель " + h.goal); },
   },
   extraWide: ctx => widget.render(ctx),
 };
