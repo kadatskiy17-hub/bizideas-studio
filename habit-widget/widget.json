@@ -1,1 +1,27 @@
-{"skill": "fdf2773c.7e833713", "harness": "1.1", "name": "Трекер привычки", "prompt": "Сделай виджет на iPhone с трекером привычки.", "look": {"level": 3, "style": "White calendar", "idea": "Streak of days, and is today done", "hero": "days in a row", "archetype": "tiles", "palette": "white card, ink, one green", "type": "default"}, "hosts": [], "location": false, "settings": [], "input": true, "connector": null, "updates": [{"kind": "clock", "origin": "inferred", "every": 1440}]}
+{
+ "skill": "fdf2773c.df609456",
+ "harness": "1.1",
+ "name": "Трекер привычки",
+ "prompt": "Сделай виджет на iPhone с трекером привычки, в одном виджете несколько привычек.",
+ "look": {
+  "level": 3,
+  "style": "White calendar",
+  "idea": "Which habits are done today, each with its streak",
+  "hero": "habits left today",
+  "archetype": "tiles",
+  "palette": "white card, ink, one green",
+  "type": "default"
+ },
+ "hosts": [],
+ "location": false,
+ "settings": [],
+ "input": true,
+ "connector": null,
+ "updates": [
+  {
+   "kind": "clock",
+   "origin": "inferred",
+   "every": 1440
+  }
+ ]
+}
