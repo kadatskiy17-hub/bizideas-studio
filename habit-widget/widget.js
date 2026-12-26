@@ -23,7 +23,8 @@ const bestStreak = (markOf, first, today) => { let best = 0, run = 0; for (let d
 const FULL = { maxWidth: "infinity", maxHeight: "infinity" };
 const LEFT = { maxWidth: "infinity", frameAlign: "leading" };
 const GROUND = { light: "#FFFFFF", dark: "#15171B" }, WELL = { light: "#E9ECEF", dark: "#2B2F36" }, INK = { light: "#16181D", dark: "#F1F3F5" };
-const GRAY = { light: "#16181DB3", dark: "#F1F3F5B3" }, GREEN = { light: "#1A7F45", dark: "#3ECF7C" };
+const GRAY = { light: "#16181DB3", dark: "#F1F3F5B3" }, GREEN = { light: "#1A7F45", dark: "#3ECF7C" }, ORANGE = { light: "#B04A00", dark: "#FFA94D" };
+const EVENING = 20;   // the hour from which the widget reminds of what is not done
 const t = (s, font, weight = "regular", o = {}) => Text(String(s), { font, weight, color: INK, lineLimit: 1, ...o });
 const second = (s, font = 13, o = {}) => t(s, font, "regular", { color: GRAY, ...o });
 
@@ -49,7 +50,7 @@ const namesOf = ctx => {
 const look = (ctx, { title, per }) => {
   const { goal } = settingsOf(ctx), log = new Set(ctx.state.logs[keyOf(title)] ?? []), markOf = day => (log.has(day) ? true : undefined);
   const today = dayOf(ctx.now, ctx.timeZone), run = streak(markOf, today);
-  return { title, key: keyOf(title), goal, log, today, run, done: log.has(today), best: log.size ? bestStreak(markOf, Math.min(...log), today) : 0, per,
+  return { title, key: keyOf(title), goal, log, today, run, done: log.has(today), late: new Date(ctx.now).getHours() >= EVENING, best: log.size ? bestStreak(markOf, Math.min(...log), today) : 0, per,
     inWeek: day => weekOf(day, 1).filter(d => log.has(d)).length };
 };
 // A daily habit is due until its tick. A weekly one is due only when each day that is left of its week is needed.
@@ -97,14 +98,15 @@ const dayTile = (all, shown) => day => {
 // The habits of 1 day, each row a tick.
 const habitList = (all, day, height, small) => {
   const today = all[0].today, left = all.filter(h => due(h, day)).length, any = all.some(h => h.log.has(day)), state = left ? "осталось " + left : any ? "всё сделано" : "день отдыха";
-  const head = small ? (left ? "Сегодня" : any ? "Готово" : "Отдых") : day === today ? state[0].toUpperCase() + state.slice(1) : sayDay(day, "ru-RU", { day: "numeric", month: "short" }) + ": " + state;
-  return List({ id: "habits", spacing: 0 }, Header({ height: small ? 32 : 38 }, t(head, small ? 15 : 17, "semibold", { color: left ? INK : GREEN, minScale: 0.8, ...LEFT })),
+  const remind = left > 0 && day === today && all[0].late;
+  const head = remind ? (small ? "Ещё " + left : "Не забудьте: " + left) : small ? (left ? "Сегодня" : any ? "Готово" : "Отдых") : day === today ? state[0].toUpperCase() + state.slice(1) : sayDay(day, "ru-RU", { day: "numeric", month: "short" }) + ": " + state;
+  return List({ id: "habits", spacing: 0 }, Header({ height: small ? 32 : 38, spacing: 6 }, remind ? Icon("bell", { font: 17, style: "fill", color: ORANGE, label: "Напоминание" }) : null, t(head, small ? 15 : 17, "semibold", { color: remind ? ORANGE : left ? INK : GREEN, minScale: 0.8, ...LEFT })),
     all.map(h => {
       const on = h.log.has(day), daily = h.per === 7, got = h.inWeek(day), weeks = daily ? 0 : weeksInRow(h);
       const line = daily ? (small ? days(h.run) : h.run >= h.goal ? days(h.run) + ", цель взята" : h.run ? days(h.run) + " из " + h.goal : "Цель " + days(h.goal))
         : got + " из " + h.per + (small ? " за нед." : weeks ? ", серия " + weeks + " нед." : " за неделю");
       const name = t(h.title, 13, "semibold", LEFT), note = second(line, 13, { color: (daily ? h.run : got) ? GREEN : GRAY, ...LEFT });
-      const mark = Icon(on ? "check-circle" : "circle", { font: small ? 17 : 20, style: on ? "fill" : "regular", color: on ? GREEN : GRAY, label: on ? "Сделано" : "Не сделано", effect: { value: on ? 1 : 0 } });
+      const mark = Icon(on ? "check-circle" : "circle", { font: small ? 17 : 20, style: on ? "fill" : "regular", color: on ? GREEN : remind && due(h, day) ? ORANGE : GRAY, label: on ? "Сделано" : "Не сделано", effect: { value: on ? 1 : 0 } });
       return Button({ action: "tick", args: { habit: h.key, ...(day === today ? {} : { day }) }, maxWidth: "infinity" }, small
         ? VStack({ align: "leading", spacing: 4, height, maxWidth: "infinity" }, name, HStack({ spacing: 4, height: 21, maxWidth: "infinity" }, note, mark))
         : HStack({ height, spacing: 8, maxWidth: "infinity" }, VStack({ align: "leading", spacing: 4, ...LEFT }, name, note),
@@ -132,7 +134,7 @@ const ahead = (h, n, height) => {
 };
 
 // For the Lock Screen: h only if there is 1 habit.
-const brief = ctx => { const all = namesOf(ctx).map(n => look(ctx, n)); const n = all.filter(h => h.done).length; return { n, of: n + all.filter(h => due(h, h.today)).length, h: all.length === 1 && all[0].per === 7 ? all[0] : null }; };
+const brief = ctx => { const all = namesOf(ctx).map(n => look(ctx, n)); const n = all.filter(h => h.done).length; return { n, late: all[0].late && all.some(h => due(h, h.today)), of: n + all.filter(h => due(h, h.today)).length, h: all.length === 1 && all[0].per === 7 ? all[0] : null }; };
 
 widget = {
   layout: 2,
@@ -142,7 +144,13 @@ widget = {
   },
   initialState: { logs: {}, pick: null },
   refreshMinutes: 720,
-  timeline(ctx) { return midnights(ctx.now); },
+  // A picture at each midnight and at each evening, when the reminder starts.
+  timeline(ctx) {
+    const d = new Date(ctx.now), evenings = [0, 1, 2].map(i => ({ at: new Date(d.getFullYear(), d.getMonth(), d.getDate() + i, EVENING).getTime() + 1000, state: {} }));
+    return [...midnights(ctx.now), ...evenings].filter(e => e.at > ctx.now).sort((a, b) => a.at - b.at);
+  },
+  // In the evening iOS may bring the widget to the top of a Smart Stack.
+  relevantNow(ctx) { return namesOf(ctx).map(n => look(ctx, n)).some(h => h.late && due(h, h.today)); },
   leftOut: { small: ["pickDay"], medium: ["pickDay"] },
   actions: {
     tick(ctx, { habit, day }) {   // on or off. With no day: today
@@ -177,10 +185,10 @@ widget = {
   },
   lockScreen: {
     circular: ctx => { const { of, n, h } = brief(ctx); return Gauge({ value: h ? Math.min(h.run, h.goal) : n, max: h ? h.goal : Math.max(1, of), valueLabel: String(h ? h.run : n), label: h ? "Дней подряд" : "Сделано сегодня", style: "circularCapacity" }); },
-    rectangular: ctx => { const { of, n, h } = brief(ctx); return VStack({ align: "leading", spacing: h ? 0 : 3, ...LEFT }, Text(h ? h.title : "Привычки", { font: 15, weight: "semibold", lineLimit: 1 }),
+    rectangular: ctx => { const { of, n, h, late } = brief(ctx); return VStack({ align: "leading", spacing: h ? 0 : 3, ...LEFT }, Text(h ? h.title : late ? "Не забудьте" : "Привычки", { font: 15, weight: "semibold", lineLimit: 1 }),
       Text(h ? (h.run ? days(h.run) + " подряд" : "Цель: " + days(h.goal)) : (of ? "Сделано " + n + " из " + of : "День отдыха"), { font: 15, lineLimit: 1 }),
       h ? Text(h.done ? "Сегодня сделано" : "Сегодня ещё нет", { font: 15, lineLimit: 1, color: "secondary" }) : Progress({ value: n, total: Math.max(1, of) })); },
-    inline: ctx => { const { of, n, h } = brief(ctx); return Text(!h ? (of ? "Привычки: " + n + " из " + of : "Привычки: отдых") : h.run ? "Привычка: " + days(h.run) : "Привычка: цель " + h.goal); },
+    inline: ctx => { const { of, n, h, late } = brief(ctx); return Text(!h ? (late ? "Осталось привычек: " + (of - n) : of ? "Привычки: " + n + " из " + of : "Привычки: отдых") : h.run ? "Привычка: " + days(h.run) : "Привычка: цель " + h.goal); },
   },
   extraWide: ctx => widget.render(ctx),
 };
