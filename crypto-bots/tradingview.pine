@@ -1,0 +1,97 @@
+//@version=6
+// Торговый отдел для TradingView: те же правила, что в bots.py.
+// График: BINANCE:BTCUSDT (или ETHUSDT, SOLUSDT), таймфрейм 4 часа.
+// Новости и ИИ внутри Pine недоступны, они есть только в Python-версии.
+strategy("Торговый отдел (учебный)", overlay=true, initial_capital=1000, currency=currency.USD, default_qty_type=strategy.fixed, commission_type=strategy.commission.percent, commission_value=0.1, pyramiding=0)
+
+// ---------- настройки ----------
+breakoutBars = input.int(20, "Разведчик: пробой за N свечей", minval=2)
+minVolume = input.float(1.5, "Разведчик: объём к среднему", minval=0)
+stopAtr = input.float(2.0, "Графики: стоп в ATR", minval=0.1)
+targetAtr = input.float(5.0, "Графики: цель в ATR", minval=0.1)
+minRR = input.float(1.8, "Скептик: минимум прибыль/риск", minval=0)
+maxRsi = input.float(80, "Скептик: максимум RSI")
+cooldown = input.int(6, "Скептик: пауза после стопа, свечей", minval=0)
+riskPct = input.float(1.0, "Риск: % счёта на сделку", minval=0.1, maxval=5)
+maxPosPct = input.float(30, "Риск: максимум % счёта в позиции", minval=1, maxval=100)
+maxDayLoss = input.float(3.0, "Риск: дневной лимит убытка, %", minval=0.1)
+maxDrawdown = input.float(20.0, "Риск: полная остановка при просадке, %", minval=1)
+
+// ---------- индикаторы ----------
+fast = ta.ema(close, 50)
+slow = ta.ema(close, 200)
+a = ta.atr(14)
+r = ta.rsi(close, 14)
+top = ta.highest(high, breakoutBars)[1]
+avgVolume = ta.sma(volume, breakoutBars)[1]
+plot(fast, "EMA 50", color.teal)
+plot(slow, "EMA 200", color.orange)
+
+// ---------- предохранители ----------
+var float peak = strategy.initial_capital
+var float dayStart = strategy.initial_capital
+var bool halted = false
+peak := math.max(peak, strategy.equity)
+if timeframe.change("D")
+    dayStart := nz(strategy.equity[1], strategy.equity)
+if strategy.equity <= peak * (1 - maxDrawdown / 100)
+    halted := true
+dayBlocked = strategy.equity <= dayStart * (1 - maxDayLoss / 100)
+
+// ---------- Разведчик ----------
+found = bar_index > 250 and close > top and volume >= avgVolume * minVolume and strategy.position_size == 0 and barstate.isconfirmed
+
+// ---------- Графики ----------
+stopPrice = close - stopAtr * a
+targetPrice = close + targetAtr * a
+
+// ---------- Скептик ----------
+cost = close * 2 * 0.0015
+rr = (targetPrice - close - cost) / (close - stopPrice + cost)
+last = strategy.closedtrades - 1
+recentLoss = last >= 0 and strategy.closedtrades.profit(last) < 0 and bar_index - strategy.closedtrades.exit_bar_index(last) < cooldown
+string objection = ""
+if stopPrice <= 0 or rr < minRR
+    objection += "мало прибыли на риск; "
+if not (close > slow and fast > slow)
+    objection += "большой тренд не вверх; "
+if r > maxRsi
+    objection += "перегрето; "
+if recentLoss
+    objection += "недавно был стоп; "
+
+// ---------- Риск ----------
+unitRisk = close - stopPrice + cost
+usd = math.min(strategy.equity * riskPct / 100 / unitRisk * close, strategy.equity * maxPosPct / 100)
+qty = usd / close
+allowed = not halted and not dayBlocked and usd >= 10
+
+// ---------- Исполнитель ----------
+buy = found and objection == "" and allowed
+if buy
+    strategy.entry("Покупка", strategy.long, qty=qty)
+    strategy.exit("Выход", "Покупка", stop=stopPrice, limit=targetPrice, comment_loss="стоп", comment_profit="цель")
+    alert("КУПИТЬ " + syminfo.ticker + " стоп " + str.tostring(stopPrice, format.mintick) + " цель " + str.tostring(targetPrice, format.mintick), alert.freq_once_per_bar_close)
+
+// ---------- общий чат на графике ----------
+var string scoutSays = "пробоев пока нет"
+var string chartSays = "жду Разведчика"
+var string skepticSays = "жду идею"
+var string riskSays = "всё в норме"
+if found
+    scoutSays := "пробой " + str.format_time(time, "dd.MM HH:mm")
+    chartSays := "стоп " + str.tostring(stopPrice, format.mintick) + ", цель " + str.tostring(targetPrice, format.mintick)
+    skepticSays := objection == "" ? "КУПИТЬ" : "ПРОПУСТИТЬ: " + objection
+    riskSays := allowed ? "даю $" + str.tostring(usd, "#") : "запрещаю"
+    label.new(bar_index, low, buy ? "КУПИТЬ" : "ПРОПУСК", style=label.style_label_up, color=buy ? color.green : color.gray, textcolor=color.white, size=size.small, tooltip=skepticSays)
+
+var table chat = table.new(position.top_right, 2, 5, bgcolor=color.new(color.black, 15), border_width=1)
+row(int n, string who, string msg, color c) =>
+    table.cell(chat, 0, n, who, text_color=c, text_halign=text.align_left)
+    table.cell(chat, 1, n, msg, text_color=color.white, text_halign=text.align_left)
+if barstate.islast
+    row(0, "Разведчик", timeframe.period == "240" ? scoutSays : "включи таймфрейм 4 часа!", color.teal)
+    row(1, "Графики", chartSays, color.orange)
+    row(2, "Скептик", skepticSays, color.purple)
+    row(3, "Риск", halted ? "ТОРГОВЛЯ ОСТАНОВЛЕНА" : riskSays, color.red)
+    row(4, "Исполнитель", strategy.position_size > 0 ? "в позиции" : "жду", color.silver)
